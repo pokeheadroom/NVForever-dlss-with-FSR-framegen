@@ -673,9 +673,9 @@ pub const AA_CHOICES: [(&str, ScreenAa, Msaa); 7] = [
 ];
 
 /// Whether FSR draws now (the effective upscaler, `upscaler::effective`, is FSR): FSR's own
-/// question (frame generation). What every temporal upscaler shares asks
-/// `upscaler::temporal_active`. With DLSS asked for while FSR keeps drawing until a restart,
-/// this stays true.
+/// question. What every temporal upscaler shares asks `upscaler::temporal_active`. With DLSS
+/// asked for while FSR keeps drawing until a restart, this stays true.
+#[cfg(test)]
 pub fn fsr_active(world: &World) -> bool {
     crate::upscaler::effective(world).fsr().is_some()
 }

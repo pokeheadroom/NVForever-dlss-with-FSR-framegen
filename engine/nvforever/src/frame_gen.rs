@@ -1,13 +1,12 @@
 //! FSR 3.1 frame generation (#1778): a frame made between each two real frames, from
 //! FidelityFX SDK 1.1.4's optical flow and frame interpolation (MIT, ported to wgpu in the
 //! vendored wgpu-ffx; docs/design/frame-generation.md). Off by default: Settings > Graphics >
-//! Frame generation, or `--frame-generation`. It needs FSR 3.1 upscaling drawing (any mode, Native
-//! AA too; not DLSS, whose output its passes do not take) and vsync (Vertical sync or Variable
-//! refresh).
+//! Frame generation, or `--frame-generation`. It needs FSR 3.1 or DLSS upscaling drawing (any mode, Native
+//! AA too) and vsync (Vertical sync or Variable refresh).
 //!
 //! Per real frame, in the camera's render schedule:
-//! - after FSR ([`crate::fsr::fsr_pass`]): frame interpolation's prepare pass dilates the
-//!   frame's depth and motion (the same inputs FSR gets);
+//! - after the upscaler ([`crate::fsr::fsr_pass`] or [`crate::dlss::dlss_pass`]): frame interpolation's prepare pass dilates the
+//!   frame's depth and motion (the same inputs the upscaler gets);
 //! - after the post passes and before the UI: a copy of the frame without the HUD;
 //! - after the UI, before Bevy's upscaling blit: the UI drawn a second time, alone, into a
 //!   texture of its own (`fg_ui_layer.rs`); optical flow on the HUD-less frame, then the frame
@@ -84,7 +83,8 @@ use wgpu_ffx::frameinterpolation::{
 use wgpu_ffx::opticalflow::{OpticalFlowContext, OpticalFlowDispatchInfo, OpticalFlowView};
 
 use crate::fsr::PreparedFsr;
-use crate::upscaler::prep::PreparedUpscale;
+use crate::upscaler::prep::{PreparedUpscale, UpscaleSettings};
+use crate::upscaler::UpscalerChoice;
 
 /// Which frame generation the Frame generation row (`--frame-generation`) asks for: none, FSR
 /// 3.1's (this module) or NVIDIA's DLSS Frame Generation through Streamline (`dlss/frame_gen.rs`,
@@ -191,18 +191,23 @@ pub fn dlss_unavailable_reason(world: &World) -> Option<&'static str> {
 #[derive(Resource, Clone, Copy, Default)]
 pub struct FrameGenSupport(pub bool);
 
-/// Whether frame generation can run: on, supported, FSR the effective upscaler
-/// (`graphics::fsr_active`: never with DLSS drawing, #2198) and vsync on. DLSS draws in its own
-/// pass (`dlss::dlss_pass`) and only on a camera without FSR's component, so with FSR effective
-/// (also in a session that loaded Streamline, `NVF_DLSS_PRELOAD=1`) FSR's pass drew the frame
-/// frame generation follows.
+/// Whether `world`'s effective upscaler supplies the depth, motion and render state FSR 3.1
+/// frame generation reads (FSR 3.1 or DLSS, any mode).
+fn upscaler_supported(world: &World) -> bool {
+    matches!(crate::upscaler::effective(world), UpscalerChoice::Fsr(_) | UpscalerChoice::Dlss(_))
+}
+
+/// Whether frame generation can run: on, supported, FSR 3.1 or DLSS the effective upscaler
+/// (`upscaler::effective`), and vsync on. DLSS draws in its own pass (`dlss::dlss_pass`)
+/// using the shared `PreparedUpscale` view, so FSR 3.1 frame generation works with either
+/// FSR 3.1 or DLSS while DLSS-G is unloaded.
 pub fn usable(world: &World) -> bool {
     world.resource::<FrameGeneration>().fsr()
         // Never while Streamline's DLSS Frame Generation is loaded (DLSS Frame Generation, #2317): its
         // proxy swapchain paces and presents, the presenter's two presents would be its app frames.
         && !crate::dlss::frame_generation_loaded()
         && world.get_resource::<FrameGenSupport>().is_some_and(|s| s.0)
-        && crate::graphics::fsr_active(world)
+        && upscaler_supported(world)
         && world.resource::<crate::frame_pace::FramePace>().sync.vsync()
 }
 
@@ -210,10 +215,8 @@ pub fn usable(world: &World) -> bool {
 pub fn unavailable_reason(world: &World) -> Option<&'static str> {
     if !world.get_resource::<FrameGenSupport>().is_some_and(|s| s.0) {
         Some("Not on this GPU")
-    } else if crate::upscaler::effective(world).is_dlss() {
-        Some("Not with DLSS")
-    } else if !crate::graphics::fsr_active(world) {
-        Some("Needs FSR 3.1")
+    } else if !upscaler_supported(world) {
+        Some("Needs FSR 3.1 or DLSS")
     } else if !world.resource::<crate::frame_pace::FramePace>().sync.vsync() {
         Some("Needs vsync")
     } else {
@@ -283,7 +286,7 @@ impl Plugin for FrameGenPlugin {
                 prepare.in_set(RenderSystems::PrepareViews).after(crate::fsr::prepare).before(prepare_view_targets),
             )
             .add_systems(Render, render_stall.in_set(RenderSystems::PrepareResources).after(prepare_windows))
-            .add_systems(Core3d, prepare_pass.in_set(Core3dSystems::EarlyPostProcess).after(crate::fsr::fsr_pass))
+            .add_systems(Core3d, prepare_pass.in_set(Core3dSystems::EarlyPostProcess).after(crate::fsr::fsr_pass).after(crate::dlss::dlss_pass))
             .add_systems(Core3d, capture_hudless.after(Core3dSystems::PostProcess).before(ui_pass))
             .add_systems(Core3d, generate.after(ui_pass).before(upscaling))
             .init_resource::<Blit>()
@@ -711,9 +714,8 @@ fn prepare(
     mut views: Query<(Entity, Option<&PreparedUpscale>, Has<PreparedFsr>, &mut CameraMainTextureUsages, Option<&mut PreparedFrameGen>)>,
 ) {
     for (entity, prepared, fsr_draws, mut usages, old) in &mut views {
-        // Only a view FSR draws (frame generation is FSR's own); its sizes are the common
-        // prepared view's.
-        let Some(fsr) = prepared.filter(|f| fsr_draws && request.on && supports_size(f.output_size)) else {
+        // Only a view FSR 3.1 or DLSS draws; its sizes are the common prepared view's.
+        let Some(fsr) = prepared.filter(|f| (fsr_draws || matches!(f.camera.settings, UpscaleSettings::Dlss(_))) && request.on && supports_size(f.output_size)) else {
             if old.is_some() {
                 commands.entity(entity).remove::<PreparedFrameGen>();
             }
@@ -742,7 +744,7 @@ fn prepare(
 /// FSR's jitter (as FidelityFX SDK 1.1.4's `ffxFsr3ContextDispatchFrameGenerationPrepare`
 /// passes the upscaler's on; AMD's pass reads it only for display-resolution motion vectors).
 fn prepare_pass(
-    view: ViewQuery<(&PreparedUpscale, &PreparedFrameGen, Option<&ViewPrepassTextures>, &TemporalJitter), With<PreparedFsr>>,
+    view: ViewQuery<(&PreparedUpscale, &PreparedFrameGen, Option<&ViewPrepassTextures>, &TemporalJitter)>,
     renderer: Res<FrameGenRenderer>,
     mut ctx: RenderContext,
 ) {
@@ -799,7 +801,7 @@ pub(crate) fn capture_hudless(view: ViewQuery<(&ViewTarget, &PreparedFrameGen)>,
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn generate(
     world: &World,
-    view: ViewQuery<(&ViewTarget, &PreparedUpscale, &PreparedFrameGen, &ExtractedCamera, Option<&UiCameraView>), With<PreparedFsr>>,
+    view: ViewQuery<(&ViewTarget, &PreparedUpscale, &PreparedFrameGen, &ExtractedCamera, Option<&UiCameraView>)>,
     renderer: Res<FrameGenRenderer>,
     pending: Res<PendingReal>,
     pending_generated: Res<PendingGenerated>,
@@ -1451,10 +1453,10 @@ mod tests {
         assert_eq!(srgb8(2.0), 255, "clamped");
     }
 
-    /// Frame generation follows the effective upscaler: held off with the DLSS reason while
-    /// DLSS draws, running on FSR while DLSS only waits for a restart.
+    /// Frame generation follows the effective upscaler: usable when FSR 3.1 or DLSS draws,
+    /// held off with Off or SGSR 2.
     #[test]
-    fn frame_generation_needs_fsr_drawing_and_says_so_with_dlss() {
+    fn frame_generation_needs_fsr_or_dlss_drawing() {
         use crate::upscaler::{DlssState, Session, UpscaleQuality, UpscalerChoice, UpscalerStatus};
         let mut app = App::new();
         app.insert_resource(crate::graphics::Graphics::preset(crate::graphics::Preset::Vanilla))
@@ -1462,25 +1464,25 @@ mod tests {
             .insert_resource(FrameGenSupport(true))
             .insert_resource(FrameGeneration { kind: FrameGenKind::Fsr })
             .insert_resource(crate::frame_pace::FramePace { sync: crate::frame_pace::DisplaySync::Vsync, cap: 0 });
-        assert_eq!(unavailable_reason(app.world()), Some("Needs FSR 3.1"));
+        assert_eq!(unavailable_reason(app.world()), Some("Needs FSR 3.1 or DLSS"));
         assert!(!usable(app.world()));
         let ready = Session { streamline_loaded: true, dlss: DlssState::Ready, fsr: None, sgsr2: None };
         let mut status = UpscalerStatus::new(ready);
         status.update(UpscalerChoice::Dlss(UpscaleQuality::Quality));
         app.insert_resource(status);
         app.world_mut().resource_mut::<crate::graphics::Graphics>().upscaler = UpscalerChoice::Dlss(UpscaleQuality::Quality);
-        assert_eq!(unavailable_reason(app.world()), Some("Not with DLSS"));
-        assert!(!usable(app.world()), "DLSS effective: frame generation does not run");
+        assert_eq!(unavailable_reason(app.world()), None);
+        assert!(usable(app.world()), "DLSS effective: FSR 3.1 frame generation runs");
         // FSR asked for in the same session (Streamline loaded): FSR draws at once in its own
         // pass, through the interposer, so frame generation runs.
         app.world_mut().resource_mut::<crate::graphics::Graphics>().set_fsr(Some(UpscaleQuality::Quality));
         app.world_mut().resource_mut::<UpscalerStatus>().update(UpscalerChoice::Fsr(UpscaleQuality::Quality));
         assert_eq!(unavailable_reason(app.world()), None);
         assert!(usable(app.world()), "FSR effective with Streamline loaded");
-        // And back to DLSS: held off again.
-        app.world_mut().resource_mut::<crate::graphics::Graphics>().upscaler = UpscalerChoice::Dlss(UpscaleQuality::Quality);
-        app.world_mut().resource_mut::<UpscalerStatus>().update(UpscalerChoice::Dlss(UpscaleQuality::Quality));
-        assert_eq!(unavailable_reason(app.world()), Some("Not with DLSS"));
+        // SGSR 2 effective: frame generation stays held off.
+        app.world_mut().resource_mut::<crate::graphics::Graphics>().upscaler = UpscalerChoice::Sgsr2(UpscaleQuality::Quality);
+        app.world_mut().resource_mut::<UpscalerStatus>().update(UpscalerChoice::Sgsr2(UpscaleQuality::Quality));
+        assert_eq!(unavailable_reason(app.world()), Some("Needs FSR 3.1 or DLSS"));
         assert!(!usable(app.world()));
         // A session without Streamline, FSR drawing and DLSS asked for: FSR runs until the restart.
         let stock = Session { streamline_loaded: false, dlss: DlssState::NotLoaded, fsr: None, sgsr2: None };

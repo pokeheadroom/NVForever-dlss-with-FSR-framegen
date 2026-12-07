@@ -633,10 +633,10 @@ table in `crates/nvf-settings-layout/src/lib.rs`, which the launcher follows too
 ### `frame-generation`: Frame generation
 
 - On the page: Frames made between the real ones: smoother motion, input a little later. FSR
-  3.1 needs FSR upscaling; DLSS an RTX 40 or newer. Not in the original.
+  3.1 needs FSR 3.1 or DLSS upscaling; DLSS an RTX 40 or newer. Not in the original.
 - In full: Frames made between the real ones, so motion looks smoother; what you do reaches
-  the screen a little later. FSR 3.1: one frame between each two real frames; needs FSR 3.1
-  upscaling (any mode; not with DLSS) and vertical sync or variable refresh, and real frames
+  the screen a little later. FSR 3.1: one frame between each two real frames; needs FSR 3.1 or
+  DLSS upscaling (any mode) and vertical sync or variable refresh, and real frames
   are held to just under half the refresh rate. DLSS: NVIDIA DLSS Frame Generation, one to
   three frames for each real frame (Generated frames, below); needs an upscaler (FSR 3.1 or
   DLSS), Display sync Off or Variable refresh, an NVIDIA RTX 40 series or newer graphics

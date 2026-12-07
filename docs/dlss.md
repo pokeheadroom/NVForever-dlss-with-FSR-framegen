@@ -236,8 +236,7 @@ While DLSS is on:
 - the anti-aliasing row reads "Off (upscaling active)": DLSS does the anti-aliasing, and the
   saved anti-aliasing comes back when Upscaler is Off;
 - the Sharpening switch drives NVForever's ordinary sharpening pass;
-- FSR 3.1's frame generation is not available (its choice reads "Not with DLSS"); DLSS Frame
-  Generation is (below).
+- FSR 3.1 frame generation and DLSS Frame Generation (below) are both available.
 
 Whenever the files are in the `dlss` folder, NVIDIA's driver may update DLSS in the background,
 as it does for other games that use DLSS, whichever upscaler is chosen: NVForever loads NVIDIA's

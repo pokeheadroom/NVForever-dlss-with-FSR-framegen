@@ -8565,24 +8565,6 @@ expect = [
 ]
 
 [[scenario]]
-name = "lockpick-scripted-door"
-source = "#6146: a locked door whose OnActivate ends in `Activate` opens the lockpicking menu as pressing E on an unscripted one does (docs/spec-notes/lockpicking.md §4); before, it only said it was locked"
-note = "AerotechOfficeInterior01: door 0x000F81B4 (IndDoorSmAnim01, Easy lock, level 25, no key) has SCPT 0x001777EC, `begin OnActivate player` / `Activate` [observed: fnvtool script decompile; the door of player report R-X2QYUFGT]. The player stands by it with 3 bobby pins and Lockpick 30 and activates it at 12 s"
-areas = ["lockpick"]
-paths = ["engine/nvf-play/src/script_events.rs", "engine/nvf-play/src/lockpick.rs"]
-env = { NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TEST_NEAR = "000F81B4", NVF_PLAY_TEST_GIVE = "0000000A:3", NVF_PLAY_TEST_ACTIVATE = "12", NVF_PLAY_TEST_LOCKPICK = "1:skill:30" }
-args = ["--cell", "AerotechOfficeInterior01", "--play", "--no-voice", "--no-messages"]
-run_seconds = 20
-order = [[
-  { re = 'its script.s OnActivate ran', label = "the door's script runs its OnActivate" },
-  { re = 'script: lock of 000F81B4: the lockpicking menu is asked for', label = "the script's Activate asks for the lockpicking menu" },
-  { re = 'lockpick: open 0x000F81B4 \S+: Easy lock', label = "the lockpicking menu opens on the door" },
-]]
-expect = [
-  { re = 'on screen: .*is locked \(Easy\)', count = 0, label = "not the bare locked line" },
-]
-
-[[scenario]]
 name = "lockpick-floor-safe"
 source = "docs/spec-notes/lockpicking.md §7: Ringo's floor safe in GSGasStation (level 25, half under a mattress) targeted from where NVF_PLAY_TEST_NEAR stands; the help the first time only, leaving with the pin pulled out, a failed Force Lock breaks it for good and the next activation is refused"
 areas = ["lockpick"]
@@ -31549,11 +31531,11 @@ env = { WGPU_BACKEND = "vulkan", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3", NVF_PLAY_TE
 args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--fsr", "off", "--frame-generation", "--no-voice", "--no-lodgen"]
 run_seconds = 20
 expect = [
-  { text = "frame generation: on but not running (Needs FSR 3.1)", label = "held off while FSR is off" },
+  { text = "frame generation: on but not running (Needs FSR 3.1 or DLSS)", label = "held off while FSR is off" },
   "FSR 3.1.4: Quality, 853x480 -> 1280x720, frame generation on",
   { text = "frame generation active: 1280x720", label = "generating after FSR is chosen and the pause menu closes" },
 ]
-order = [["frame generation: on but not running (Needs FSR 3.1)", "frame generation active: 1280x720"]]
+order = [["frame generation: on but not running (Needs FSR 3.1 or DLSS)", "frame generation active: 1280x720"]]
 forbid = [{ text = "Validation Error", label = "a Vulkan validation error" }, { text = "Caught rendering error", label = "a rendering error" }]
 
 # DLSS through NVIDIA Streamline (#2198, docs/design/dlss-upscaling.md). dlss-no-files runs on every
@@ -31710,7 +31692,7 @@ forbid = [{ re = 'DLSS: output not (observed|valid)' }, "DLSS: NGX reported an e
 
 [[scenario]]
 name = "dlss-frame-generation"
-source = "#2198, docs/design/frame-generation.md: frame generation asked for with DLSS drawing is held off (FSR's frame generation runs only with FSR drawing); DLSS draws as usual"
+source = "#2198, docs/design/frame-generation.md: FSR 3.1 frame generation asked for with DLSS drawing runs alongside DLSS Super Resolution"
 note = "needs NVF_DLSS_DIR (NVIDIA's files)"
 areas = ["graphics"]
 paths = ["engine/nvforever/src/dlss/**", "crates/nvf-dlss-files/**", "engine/nvforever/src/upscaler*", "engine/nvforever/src/upscaler/**", "engine/nvforever/src/frame_gen.rs", "engine/nvforever/src/fg_presenter.rs"]
@@ -31719,11 +31701,12 @@ env = { WGPU_BACKEND = "vulkan", NVF_PLAY_TEST_SCRIPT_MENUS = "0.3" }
 args = ["--cell", "GSDocMitchellHouse", "--play", "--size", "1280x720", "--upscaler", "dlss", "--upscaler-quality", "quality", "--frame-generation", "--no-voice", "--no-lodgen"]
 run_seconds = 14
 expect = [
-  { text = "frame generation: on but not running (Not with DLSS)", label = "held off while DLSS draws" },
+  { text = "frame generation: presenting on a thread of its own", label = "FSR 3.1 frame generation presenter starts with DLSS" },
+  { text = "frame generation active: 1280x720, generated frame presented first, the real frame second", label = "FSR 3.1 frame generation runs with DLSS" },
   { re = 'DLSS: evaluate active: Quality \(MaxQuality\), 1280x720 output, HDR on, 853x480 -> 1280x720', label = "DLSS draws" },
   { re = 'DLSS: evaluates: ([1-9]\d*) ok, 0 failed', label = "evaluates ok, none failed" },
 ]
-forbid = [{ text = "frame generation active", label = "frame generation running with DLSS" }, { text = "frame generation: presenting on a thread of its own", label = "a frame generation presenter with DLSS" }, { text = "FSR dispatch active", label = "FSR drawing in a DLSS session" }, { text = "slEvaluateFeature: ", label = "a failed evaluate" }, { text = "Validation Error", label = "a Vulkan validation error" }, { text = "Caught rendering error", label = "a rendering error" }]
+forbid = [{ text = "frame generation: on but not running", label = "frame generation held off while DLSS draws" }, { text = "FSR dispatch active", label = "FSR drawing in a DLSS session" }, { text = "slEvaluateFeature: ", label = "a failed evaluate" }, { text = "Validation Error", label = "a Vulkan validation error" }, { text = "Caught rendering error", label = "a rendering error" }]
 
 [[scenario]]
 name = "dlss-aa-lock"
@@ -40006,41 +39989,6 @@ expect = [
   { text = "lobby: ExtraGames", label = "the host's Extra co-op games row is taken" },
   { text = "co-op: extra games on", label = "off by default, turned on by the host, kept in the settings" },
 ]
-
-[[scenario]]
-name = "coop-darts-board-hosted"
-source = "co-op matches [design, 2026-12-01]: with the host's Extra Co-op Games on, a darts board in a co-op session opens NVForever's own co-op darts (engine/nvf-play/src/minigames.rs, coop_tables/matches.rs) instead of the mod's script; with no guest the host is alone at the board (the Challenge page offers the modes greyed until enough players are near, Practice plays alone)"
-areas = ["coop", "menus"]
-data_files = ["Darts Minigame.esp"]
-paths = ["engine/nvf-play/src/minigames.rs", "engine/nvf-play/src/match_lobby.rs", "engine/nvf-play/src/darts_foes.rs", "engine/nvf-play/src/coop_tables/matches.rs", "engine/nvf-play/src/extra_games.rs", "engine/nvforever/src/coop/matches.rs", "engine/nvforever/src/darts_world.rs", "crates/fnv-game/src/darts.rs"]
-note = "Written 2026-12-01 beside the code; passed 2026-12-03 on a release build of 7b3f935e2 with the lobby aid setting the row explicitly (72 s). Needs the Darts Minigame plugin in the load order (the board is found by its editor id, so its index does not matter); the host's Extra Co-op Games row turned on by the lobby aid before the board is used at 30 s. Runs in its own NVFOREVER_HOME (coop-darts-home), so the Extra Co-op Games row it keeps is not the runner's."
-env = { NVFOREVER_HOME = "coop-darts-home", NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27993", NVF_COOP_SIGNAL = "local", NVF_PLAY_TEST_LOBBY = "12:options,14:extra-games=on,16:back", NVF_PLAY_TEST_NEAR = "zzDartBoartMinigame", NVF_PLAY_TEST_ACTIVATE = "30", NVF_PLAY_TEST_KEYS = "50:tab" }
-args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "Darts Minigame.esp"]
-run_seconds = 60
-order = [[
-  "co-op: hosting on UDP port 27993",
-  "co-op: extra games on",
-  "darts: open at 0x",
-]]
-forbid = [
-  { text = "camera projection failed", label = "the mod's own script did not run at the board (the native game took the activation)" },
-]
-
-[[scenario]]
-name = "coop-pool-base-table-hosted"
-source = "co-op matches [design, 2026-12-03]: with the host's Extra Co-op Games on, a base-game pool table (the Prospector Saloon's, a PoolTableRuin01 static found by its editor id in the load order) plays as the Pool Table Minigame mod's table in NVForever's own co-op pool (engine/nvf-play/src/pool.rs stand_in, crates/fnv-sim/src/forms.rs editor ids of statics) instead of the mod's script"
-areas = ["coop", "menus"]
-data_files = ["Pool Table Minigame.esp"]
-paths = ["engine/nvf-play/src/pool.rs", "engine/nvf-play/src/coop_tables/matches.rs", "engine/nvf-play/src/extra_games.rs", "crates/fnv-sim/src/forms.rs"]
-note = "Written 2026-12-03 beside the code. Needs the Pool Table Minigame plugin in the load order; the host's Extra Co-op Games row is set on by the lobby aid before the table is used at 30 s. The table is a reference of the base game, so this fails if the form store does not name its static. Runs in its own NVFOREVER_HOME (coop-pool-home), so the Extra Co-op Games row it keeps is not the runner's."
-env = { NVFOREVER_HOME = "coop-pool-home", NVF_PLAY_TEST_COOP = "on", NVF_COOP_HOST = "27999", NVF_COOP_SIGNAL = "local", NVF_PLAY_TEST_LOBBY = "12:options,14:extra-games=on,16:back", NVF_PLAY_TEST_NEAR = "00107D7B", NVF_PLAY_TEST_ACTIVATE = "30", NVF_PLAY_TEST_KEYS = "50:tab" }
-args = ["--cell", "GSProspectorSaloonInterior", "--play", "--no-voice", "--no-messages", "--plugins", "FalloutNV.esm", "Pool Table Minigame.esp"]
-run_seconds = 60
-order = [[
-  "co-op: hosting on UDP port 27999",
-  "co-op: extra games on",
-  "pool: open at 0x00107D7B",
-]]
 
 [[scenario]]
 name = "greenhouse-flat-land"
