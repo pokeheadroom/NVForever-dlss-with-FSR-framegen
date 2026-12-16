@@ -2943,6 +2943,7 @@ impl super::Adapter {
             raw: raw_queue,
             device: Arc::clone(&shared),
             family_index,
+            submit_lock: Mutex::new(()),
             relay_semaphores: Mutex::new(relay_semaphores),
             signal_semaphores: Mutex::new(SemaphoreList::new(SemaphoreListMode::Signal)),
             wait_semaphores: Mutex::new(SemaphoreList::new(SemaphoreListMode::Wait)),
