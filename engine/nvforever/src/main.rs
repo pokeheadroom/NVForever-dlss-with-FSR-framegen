@@ -167,6 +167,7 @@ mod anti_lag;
 mod dlss;
 mod dlss_download;
 mod nv_low_latency;
+mod frame_warp;
 mod frame_pace;
 mod menu_pace;
 mod frame_telemetry;
@@ -2498,6 +2499,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     // Asks for VK_AMD_anti_lag or VK_NV_low_latency2 when Bevy creates the device: before
     // DefaultPlugins (anti_lag.rs, nv_low_latency.rs).
     app.add_plugins(anti_lag::AntiLagInitPlugin);
+    app.add_plugins(frame_warp::FrameWarpInitPlugin);
     // The upscaler this run starts with, before the renderer exists: Streamline must be loaded
     // and initialised before the Vulkan instance is made (dlss/, #2198), so the settings' INI is
     // read here by the rows' own rules and precedence, as `apply_stored` applies them at
@@ -2783,6 +2785,7 @@ fn run_with_args(line: Vec<String>) -> AppExit {
     .add_plugins(anti_lag::AntiLagPlugin(args.latency_reduction))
     // Defaults snapshots this command-line/default choice before apply_stored reads the INI.
     .add_plugins(frame_gen::FrameGenPlugin(args.frame_generation.unwrap_or_default()))
+    .add_plugins(frame_warp::FrameWarpPlugin)
     .add_plugins(blit_warm::BlitWarmPlugin)
     // Bevy's GPU occlusion culling: the Graphics row Occlusion culling, read at the start
     // (the test aid NVF_OCCLUSION_CULLING overrides it).
