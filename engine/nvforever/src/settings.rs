@@ -299,6 +299,7 @@ pub fn register(app: &mut App) {
     }
     register_terrain_wireframe(app);
     register_phys_step_off_chain(app);
+    register_frame_warp_debug(app);
     if app.world().contains_resource::<nvf_play::codemods::Launch>() {
         crate::codemod_gltf::budget::register(app);
         shader_budget::register(app);
@@ -822,6 +823,57 @@ fn register_phys_step_off_chain(app: &mut App) {
             slider: None,
         },
     );
+}
+
+/// The Debug rows for NVIDIA Reflex 2 Frame Warp (`crate::frame_warp`, only shown when
+/// `NVF_FRAME_WARP=1` inserted [`FrameWarpDebugControl`]).
+fn register_frame_warp_debug(app: &mut App) {
+    use crate::frame_warp::{FrameWarpDebugControl, FrameWarpDebugMode};
+    if !app.world().contains_resource::<FrameWarpDebugControl>() {
+        return;
+    }
+    add_choice_list(
+        app,
+        Setting {
+            key: "frame-warp-debug",
+            group: GROUP_DEVELOPER,
+            label: "Frame Warp debug view",
+            note: "Compare pre-warp vs Reflex 2 warped frames live (F4 cycles modes): Split screen, Diff heatmap, or Split + heatmap.",
+            switches: "",
+            get: |_| false,
+            set: |_, _| {},
+            slider: None,
+        },
+        ChoiceList {
+            names: |_| FrameWarpDebugMode::ALL.iter().map(|m| m.label().to_string()).collect(),
+            chosen: |w| w.resource::<FrameWarpDebugControl>().mode().label().to_string(),
+            pick: set_frame_warp_debug_mode,
+            save: |w| w.resource::<FrameWarpDebugControl>().mode().stored().to_string(),
+            load: set_frame_warp_debug_mode,
+            ask_keep: false,
+        },
+    );
+    add_setting(
+        app,
+        Setting {
+            key: "frame-warp-stats",
+            group: GROUP_DEVELOPER,
+            label: "Frame Warp stats",
+            note: "On: show live Reflex 2 evaluation counts, camera delta degrees/pixels and warp timing at the top left (Shift+F4 toggles).",
+            switches: "",
+            get: |w| w.resource::<FrameWarpDebugControl>().show_stats(),
+            set: |w, on| w.resource::<FrameWarpDebugControl>().set_show_stats(on),
+            slider: None,
+        },
+    );
+}
+
+fn set_frame_warp_debug_mode(world: &mut World, name: &str) -> bool {
+    let Some(mode) = crate::frame_warp::FrameWarpDebugMode::parse(name) else {
+        return false;
+    };
+    world.resource::<crate::frame_warp::FrameWarpDebugControl>().set_mode(mode);
+    true
 }
 
 /// The Frame rate counter switch's note.
@@ -1744,6 +1796,23 @@ fn register_graphics_rows(app: &mut App, frame_generation: bool) {
         },
     );
     nvf_play::settings::set_disabled_status(app, "latency-reduction", |w| (!crate::anti_lag::available(w)).then_some("Not on this GPU"));
+    if app.world().contains_resource::<crate::frame_warp::FrameWarpDebugControl>() {
+        add_setting(
+            app,
+            Setting {
+                key: "reflex-2-frame-warp",
+                group: GROUP_GRAPHICS,
+                label: "Reflex 2 Frame Warp (experimental)",
+                note: "Warps each rendered 3D frame to the latest mouse camera pose right before display. Requires NVIDIA RTX GPU and nvngx_latewarp.dll.",
+                switches: "",
+                get: |w| w.resource::<crate::frame_warp::FrameWarpDebugControl>().enabled(),
+                set: |w, on| w.resource::<crate::frame_warp::FrameWarpDebugControl>().set_enabled(on),
+                slider: None,
+            },
+        );
+        #[cfg(not(windows))]
+        nvf_play::settings::set_disabled_status(app, "reflex-2-frame-warp", |_| Some("Windows only"));
+    }
     // Sharp Pip-Boy screen (#6619, upscaler/pipboy_native.rs), off by default [design: the
     // issue asks for an option]; greyed with no upscaler (nvf-settings-layout `NEEDS`).
     add_setting(

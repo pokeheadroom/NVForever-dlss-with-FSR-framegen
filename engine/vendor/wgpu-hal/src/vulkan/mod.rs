@@ -724,6 +724,7 @@ pub struct Queue {
     raw: vk::Queue,
     device: Arc<DeviceShared>,
     family_index: u32,
+    submit_lock: Mutex<()>,
     relay_semaphores: Mutex<RelaySemaphores>,
     signal_semaphores: Mutex<SemaphoreList>,
     wait_semaphores: Mutex<SemaphoreList>,
@@ -735,6 +736,7 @@ impl fmt::Debug for Queue {
             raw: _,
             device: _,
             family_index,
+            submit_lock: _,
             relay_semaphores: _,
             signal_semaphores: _,
             wait_semaphores: _,
@@ -748,6 +750,15 @@ impl fmt::Debug for Queue {
 impl Queue {
     pub fn as_raw(&self) -> vk::Queue {
         self.raw
+    }
+
+    pub fn lock_submit(&self) -> parking_lot::MutexGuard<'_, ()> {
+        self.submit_lock.lock()
+    }
+
+    pub fn with_locked_raw_queue<R>(&self, f: impl FnOnce(vk::Queue) -> R) -> R {
+        let _guard = self.submit_lock.lock();
+        f(self.raw)
     }
 }
 
@@ -1560,12 +1571,15 @@ impl crate::Queue for Queue {
         );
 
         profiling::scope!("vkQueueSubmit");
-        unsafe {
-            self.device
-                .raw
-                .queue_submit(self.raw, &[vk_info], fence_raw)
-                .map_err(map_host_device_oom_and_lost_err)?
-        };
+        {
+            let _submit_guard = self.submit_lock.lock();
+            unsafe {
+                self.device
+                    .raw
+                    .queue_submit(self.raw, &[vk_info], fence_raw)
+                    .map_err(map_host_device_oom_and_lost_err)?
+            };
+        }
         Ok(())
     }
 
@@ -1584,6 +1598,7 @@ impl crate::Queue for Queue {
     }
 
     unsafe fn wait_for_idle(&self) -> Result<(), crate::DeviceError> {
+        let _submit_guard = self.submit_lock.lock();
         unsafe { self.device.raw.queue_wait_idle(self.raw) }
             .map_err(map_host_device_oom_and_lost_err)
     }

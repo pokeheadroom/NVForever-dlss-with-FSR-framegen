@@ -666,6 +666,7 @@ impl Swapchain for NativeSwapchain {
 
         let suboptimal = {
             profiling::scope!("vkQueuePresentKHR");
+            let _submit_guard = queue.lock_submit();
             unsafe { self.functor.queue_present(queue.raw, &vk_info) }
                 .map_err(map_present_error)?
         };
